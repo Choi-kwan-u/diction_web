@@ -222,7 +222,7 @@
     stamps = stamps.filter(function (s) { return now - s.t < 4000; });
     var sum = stamps.reduce(function (a, s) { return a + s.n; }, 0);
     $('speed').textContent = (sum / 4).toFixed(1);
-    if (combo && now - lastT >= COMBO_GAP_MS) { combo = 0; $('combo').textContent = 0; }
+    if (!sc.on && combo && now - lastT >= COMBO_GAP_MS) { combo = 0; $('combo').textContent = 0; }
   }, 250);
 
   // ================= 파티클 =================
@@ -263,10 +263,263 @@
     else { running = false; ctx.clearRect(0, 0, r.width, r.height); }
   }
 
+  // ================= 발표 연습 (대본 채점 + 시간) =================
+  // 대본을 넣고 읽으면 단어마다 맞음/다르게 들림/놓침을 표시하고, 첫 단어부터 마지막 단어까지 시간을 잰다.
+  var SCRIPT_KEY = 'diction_script_v1';   // 마지막으로 쓴 대본 저장 키
+  var PAUSE_MS = 2000;                    // 이보다 길게 말이 끊기면 "긴 멈춤"으로 센다
+  var sc = { on: false };
+  var stopMic = function () {};           // 마이크 구역에서 실제 함수로 바뀐다
+  var scBox = $('script'), scWords = $('scriptWords'), scInfo = $('scriptInfo'), scResult = $('result');
+  var scDlg = $('scriptDlg'), scText = $('scriptText'), scGoal = $('scriptGoal'), timerEl = $('timer');
+
+  function norm(w) { return w.toLowerCase().replace(/[^a-z0-9À-ɏ가-힣]/g, ''); }
+  function trimPunct(w) { return w.replace(/^[^A-Za-z0-9À-ɏ가-힣]+|[^A-Za-z0-9À-ɏ가-힣]+$/g, ''); }
+  function dist(a, b) {                   // 편집 거리
+    var prev = [], cur, i, j;
+    for (j = 0; j <= b.length; j++) prev[j] = j;
+    for (i = 1; i <= a.length; i++) {
+      cur = [i];
+      for (j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      }
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  function near(a, b) {                   // 철자가 거의 같은 단어 (work / walk 등)
+    var m = Math.min(a.length, b.length);
+    return m >= 4 && dist(a, b) <= (m >= 8 ? 2 : 1);
+  }
+  function fmtTime(ms) {
+    var s = Math.max(ms, 0) / 1000, m = Math.floor(s / 60), r = (s - m * 60).toFixed(1);
+    return m + ':' + (r.length < 4 ? '0' + r : r);
+  }
+
+  function parseScript(text) {
+    scWords.textContent = '';
+    var words = [];
+    (text.match(/\S+/g) || []).forEach(function (chunk, ci) {
+      if (ci) scWords.appendChild(document.createTextNode(' '));
+      (chunk.match(/[^-–—\/]+[-–—\/]*|[-–—\/]+/g) || []).forEach(function (part) {   // well-known → well- / known
+        var n = norm(part);
+        if (!n) { scWords.appendChild(document.createTextNode(part)); return; }
+        var el = document.createElement('span');
+        el.className = 'w';
+        el.textContent = part;
+        scWords.appendChild(el);
+        words.push({ n: n, el: el, raw: trimPunct(part) });
+      });
+    });
+    return words;
+  }
+
+  // 채점 상태: p = 다음에 읽을 단어 위치, st[i] = 'hit' | 'near' | 'miss', heard[i] = 다르게 들린 말
+  function cloneState(s) {
+    return { p: s.p, st: s.st.slice(), heard: s.heard.slice(), tail: s.tail.slice() };
+  }
+  function take(s, j, status, heard) {
+    var gap = j - s.p, k;
+    for (k = 0; k < gap; k++) {
+      if (gap === s.tail.length) { s.st[s.p + k] = 'near'; s.heard[s.p + k] = s.tail[k]; }   // 건너뛴 만큼 다른 말을 했으면 "다르게 들림"
+      else s.st[s.p + k] = 'miss';
+    }
+    s.st[j] = status;
+    if (status === 'near') s.heard[j] = trimPunct(heard);
+    s.p = j + 1;
+    s.tail = [];
+  }
+  function resync(s) {                    // 여러 단어를 건너뛴 경우: 방금 말한 세 단어가 연달아 맞는 곳에서 이어 간다
+    var W = sc.words, t = s.tail.slice(-3);
+    for (var j = s.p; j + 2 < W.length && j < s.p + 120; j++) {
+      if (W[j].n === t[0] && W[j + 1].n === t[1] && W[j + 2].n === t[2]) {
+        s.tail = [];
+        take(s, j, 'hit'); take(s, j + 1, 'hit'); take(s, j + 2, 'hit');
+        return;
+      }
+    }
+  }
+  function advance(s, text) {
+    var W = sc.words;
+    (text.match(/\S+/g) || []).forEach(function (w) {
+      var n = norm(w), j, found = -1;
+      if (!n) return;
+      var end = Math.min(W.length, s.p + (n.length <= 3 ? 2 : 8) + 1);   // 짧은 단어는 멀리 건너뛰지 않는다
+      for (j = s.p; j < end; j++) if (W[j].n === n) { found = j; break; }
+      if (found >= 0) { take(s, found, 'hit'); return; }
+      for (j = s.p; j < Math.min(W.length, s.p + 3); j++) if (near(n, W[j].n)) { found = j; break; }
+      if (found >= 0) { take(s, found, 'near', w); return; }
+      s.tail.push(n);                     // 대본에 없는 말
+      if (s.tail.length >= 3) resync(s);
+    });
+  }
+  function show(s) {
+    var W = sc.words, now = performance.now(), fresh = 0, i;
+    for (i = 0; i < W.length; i++) {
+      var st = s.st[i] || '';
+      W[i].el.className = 'w' + (st ? ' ' + st : '') + (i === s.p && !sc.done ? ' cur' : '');
+      W[i].el.title = st === 'near' ? '이렇게 들림: ' + s.heard[i] : '';
+    }
+    for (i = sc.fxUpTo + 1; i < s.p; i++) {        // 새로 지나간 단어만 이펙트 (중간 결과가 바뀌어도 다시 안 터짐)
+      if (s.st[i] !== 'hit') continue;
+      fresh++;
+      var n = Array.from(W[i].raw).length;
+      chars += n;
+      stamps.push({ t: now, n: n });
+    }
+    sc.fxUpTo = Math.max(sc.fxUpTo, s.p - 1);
+    var run = 0;
+    for (i = s.p - 1; i >= 0 && s.st[i] === 'hit'; i--) run++;
+    $('combo').textContent = run;                  // 발표 연습의 콤보 = 연속으로 맞은 단어 수
+    if (fresh) {
+      $('chars').textContent = chars;
+      burst(COLORS[colorIdx++ % COLORS.length], Math.min(8 + fresh * 6, 40));
+      blip(Math.max(run - 1, 0));
+    }
+    if (s.p >= W.length) { if (!sc.endAt) sc.endAt = now; } else sc.endAt = 0;
+    var el = W[Math.min(s.p, W.length - 1)].el;
+    scWords.scrollTop = el.offsetTop - scWords.clientHeight / 2;
+  }
+  function scriptFeed(text, isFinal) {
+    if (sc.done) return;
+    text = (text || '').trim();
+    var now = performance.now();
+    if (text && text !== sc.lastText) {
+      if (!sc.t0) { sc.t0 = now; scInfo.textContent = '끝까지 읽으면 자동으로 끝납니다.'; }
+      else if (now - sc.lastEvt >= PAUSE_MS) { sc.pauses++; sc.longest = Math.max(sc.longest, now - sc.lastEvt); }
+      sc.lastEvt = now;
+    }
+    sc.lastText = isFinal ? '' : text;
+    if (isFinal) {
+      advance(sc.base, text);
+      show(sc.base);
+      if (text) remember(text);
+      if (sc.base.p >= sc.words.length) finish(sc.endAt || now);
+    } else {
+      var tmp = cloneState(sc.base);
+      advance(tmp, text);
+      show(tmp);
+    }
+  }
+
+  function startScript(text, goalSec) {
+    clearInterval(sc.timer);
+    sc = {
+      on: true, done: false, text: text, goal: goalSec, words: [],
+      base: { p: 0, st: [], heard: [], tail: [] },
+      t0: 0, lastEvt: 0, lastText: '', pauses: 0, longest: 0, endAt: 0, fxUpTo: -1, timer: null
+    };
+    sc.words = parseScript(text);
+    queue.length = 0; shown = 0; lastTok = ''; live.textContent = '';
+    stage.classList.add('script-on');
+    scBox.hidden = false;
+    scResult.hidden = true; scResult.textContent = '';
+    $('scriptEnd').hidden = false;
+    $('timerStat').hidden = false;
+    timerEl.textContent = '0:00.0';
+    scInfo.textContent = '말하기 시작하면 시간이 흐릅니다.';
+    show(sc.base);
+    var want = /[가-힣]/.test(text) ? 'ko-KR' : 'en-US';   // 대본 글자에 맞춰 인식 언어를 고른다
+    if (lang.value !== want) { lang.value = want; lang.dispatchEvent(new Event('change')); }
+    sc.timer = setInterval(function () {
+      if (sc.t0 && !sc.done) timerEl.textContent = fmtTime(performance.now() - sc.t0);
+    }, 100);
+    if (!mic.disabled && !mic.classList.contains('on')) mic.click();
+  }
+  function exitScript() {
+    clearInterval(sc.timer);
+    sc = { on: false };
+    stage.classList.remove('script-on');
+    scBox.hidden = true;
+    $('timerStat').hidden = true;
+    combo = 0; $('combo').textContent = 0;
+  }
+  function addStat(dl, label, value, hint) {
+    var d = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
+    dt.textContent = label; dd.textContent = value;
+    d.appendChild(dt); d.appendChild(dd);
+    if (hint) { var sm = document.createElement('small'); sm.textContent = hint; d.appendChild(sm); }
+    dl.appendChild(d);
+  }
+  function addList(label, items) {
+    if (!items.length) return;
+    var p = document.createElement('p'), b = document.createElement('b');
+    b.textContent = label + ' ' + items.length + '개';
+    p.appendChild(b);
+    p.appendChild(document.createTextNode(' ' + items.slice(0, 80).join(', ') + (items.length > 80 ? ' …' : '')));
+    scResult.appendChild(p);
+  }
+  function finish(endT) {
+    sc.done = true;
+    clearInterval(sc.timer);
+    stopMic();
+    var W = sc.words, s = sc.base, hit = 0, nearList = [], miss = [], left = 0;
+    for (var i = 0; i < W.length; i++) {
+      if (s.st[i] === 'hit') hit++;
+      else if (s.st[i] === 'near') nearList.push(W[i].raw + ' → ' + s.heard[i]);
+      else if (i < s.p) miss.push(W[i].raw);
+      else left++;
+    }
+    show(s);
+    var ms = Math.max(endT - sc.t0, 0), min = ms / 60000, spoken = hit + nearList.length;
+    timerEl.textContent = fmtTime(ms);
+    $('scriptEnd').hidden = true;
+    scInfo.textContent = '끝났습니다.';
+    scResult.textContent = '';
+    var dl = document.createElement('dl');
+    var goalHint = '';
+    if (sc.goal) {
+      var d = Math.round(ms / 1000 - sc.goal);
+      goalHint = d === 0 ? '목표와 같음' : '목표보다 ' + Math.abs(d) + '초 ' + (d > 0 ? '김' : '짧음');
+    }
+    addStat(dl, '걸린 시간', fmtTime(ms), goalHint);
+    addStat(dl, '분당 단어', min > 0 ? Math.round(spoken / min) : 0, '영어 발표는 보통 130~160');
+    addStat(dl, '맞은 단어', hit + ' / ' + W.length, Math.round(hit / W.length * 100) + '%');
+    addStat(dl, '긴 멈춤', sc.pauses + '번', sc.pauses ? '가장 길게 ' + (sc.longest / 1000).toFixed(1) + '초' : '2초 넘게 끊긴 횟수');
+    scResult.appendChild(dl);
+    addList('다르게 들린 단어', nearList);
+    addList('놓친 단어', miss);
+    if (left) {
+      var p = document.createElement('p');
+      p.textContent = '끝까지 읽지 못하고 남은 단어 ' + left + '개';
+      scResult.appendChild(p);
+    }
+    var again = document.createElement('button');
+    again.type = 'button'; again.className = 'solid-btn'; again.textContent = '다시 하기';
+    again.addEventListener('click', function () { wakeAudio(); startScript(sc.text, sc.goal); });
+    scResult.appendChild(again);
+    scResult.hidden = false;
+  }
+
+  $('scriptBtn').addEventListener('click', function () {
+    if (!scText.value) { try { scText.value = localStorage.getItem(SCRIPT_KEY) || ''; } catch (_) { /* 빈칸으로 시작 */ } }
+    $('scriptMsg').textContent = '';
+    if (scDlg.showModal) scDlg.showModal(); else scDlg.setAttribute('open', '');
+  });
+  function closeScriptDlg() { if (scDlg.close) scDlg.close(); else scDlg.removeAttribute('open'); }
+  $('scriptCancel').addEventListener('click', closeScriptDlg);
+  $('scriptStart').addEventListener('click', function () {
+    var text = scText.value.trim();
+    if (!/[A-Za-z0-9À-ɏ가-힣]/.test(text)) { $('scriptMsg').textContent = '대본을 먼저 넣어 주세요.'; return; }
+    try { localStorage.setItem(SCRIPT_KEY, text); } catch (_) { /* 저장 못 해도 동작 */ }
+    var goalMin = parseFloat(scGoal.value);
+    closeScriptDlg();
+    wakeAudio();
+    startScript(text, goalMin > 0 ? goalMin * 60 : 0);
+  });
+  $('scriptEnd').addEventListener('click', function () {
+    if (!sc.t0) { exitScript(); return; }           // 한마디도 안 했으면 그냥 나간다
+    finish(sc.lastEvt);                             // 마지막으로 말이 들린 때까지를 잰다
+  });
+  $('scriptExit').addEventListener('click', exitScript);
+
+  function route(text, isFinal) {                   // 입력이 갈 곳: 발표 연습 중이면 채점, 아니면 이펙트
+    if (sc.on) scriptFeed(text, isFinal); else feed(text, isFinal);
+  }
+
   // ================= 직접 입력 =================
   var enterWaiting = false;
-  function submitTyped() { feed(typeBox.value, true); typeBox.value = ''; }
-  typeBox.addEventListener('input', function () { feed(typeBox.value, false); });
+  function submitTyped() { route(typeBox.value, true); typeBox.value = ''; }
+  typeBox.addEventListener('input', function () { route(typeBox.value, false); });
   typeBox.addEventListener('keydown', function (e) {
     wakeAudio();
     if (e.key !== 'Enter' && e.keyCode !== 13) return;
@@ -303,9 +556,9 @@
     var interim = '';
     for (var i = e.resultIndex; i < e.results.length; i++) {
       var t = e.results[i][0].transcript;
-      if (e.results[i].isFinal) feed(t, true); else interim += t;
+      if (e.results[i].isFinal) route(t, true); else interim += t;
     }
-    if (interim) feed(interim, false);
+    if (interim) route(interim, false);
   };
   rec.onstart = function () { setMic(true); msg.textContent = ''; };
   rec.onerror = function (e) {
@@ -335,6 +588,8 @@
     rec.lang = lang.value;
     try { rec.start(); } catch (_) { /* 이미 시작된 경우 */ }
   });
+
+  stopMic = function () { wantOn = false; if (listening) rec.stop(); };
 
   mic.disabled = false;
   setMic(false);
