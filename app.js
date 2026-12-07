@@ -264,10 +264,19 @@
   }
 
   // ================= 직접 입력 =================
+  var enterWaiting = false;
+  function submitTyped() { feed(typeBox.value, true); typeBox.value = ''; }
   typeBox.addEventListener('input', function () { feed(typeBox.value, false); });
   typeBox.addEventListener('keydown', function (e) {
     wakeAudio();
-    if (e.key === 'Enter' && !e.isComposing) { feed(typeBox.value, true); typeBox.value = ''; }
+    if (e.key !== 'Enter' && e.keyCode !== 13) return;
+    if (e.isComposing) { enterWaiting = true; return; }   // 한글 조합 중 Enter: 조합이 끝나면 확정
+    submitTyped();
+  });
+  typeBox.addEventListener('compositionend', function () {
+    if (!enterWaiting) return;
+    enterWaiting = false;
+    setTimeout(submitTyped, 0);
   });
 
   // ================= 마이크 (브라우저 내장 음성 인식) =================
