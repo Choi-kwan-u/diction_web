@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>발음 연습기</title>
+<meta name="description" content="말하면 인식된 글자가 화면에 바로 뜨는 발음 연습기">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=IBM+Plex+Sans+KR:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <header>
+    <h1>발음 <span>연습기</span></h1>
+    <dl class="stats">
+      <div><dt>콤보</dt><dd id="combo">0</dd></div>
+      <div><dt>글자</dt><dd id="chars">0</dd></div>
+      <div><dt>글자/초</dt><dd id="speed">0.0</dd></div>
+    </dl>
+  </header>
+
+  <main id="stage">
+    <canvas id="fx"></canvas>
+    <div id="ring"></div>
+    <div id="big" class="idle" aria-live="off">마이크를 켜고 말해 보세요</div>
+    <div id="live" aria-live="polite"></div>
+  </main>
+
+  <section id="recent">
+    <div class="recent-head">
+      <h2>최근 문장</h2>
+      <button id="openAll" type="button" class="ghost-btn">지금까지 말한 것 전부 보기 (<span id="allCount">0</span>)</button>
+    </div>
+    <ol id="log" aria-label="최근에 말한 문장"></ol>
+  </section>
+
+  <div id="dock">
+    <button id="mic" type="button" disabled>마이크 확인 중</button>
+    <select id="lang" aria-label="인식 언어">
+      <option value="ko-KR">한국어</option>
+      <option value="en-US">English</option>
+    </select>
+    <input id="type" type="text" autocomplete="off" aria-label="직접 입력" placeholder="마이크 없이 해 보기: 입력하고 Enter">
+    <p id="msg" role="status"></p>
+    <p id="note">음성 인식은 브라우저 내장 기능을 씁니다. 크롬에서는 음성이 구글 서버로 전송되어 처리됩니다. 기록은 이 브라우저에만 저장됩니다.</p>
+  </div>
+
+</div>
+
+<dialog id="all" aria-labelledby="allTitle">
+  <div class="all-head">
+    <h2 id="allTitle">지금까지 말한 것</h2>
+    <p id="allSummary"></p>
+  </div>
+  <ol id="allList"></ol>
+  <div class="all-foot">
+    <button id="copyAll" type="button" class="ghost-btn">전체 복사</button>
+    <button id="clearAll" type="button" class="ghost-btn danger">전체 지우기</button>
+    <button id="closeAll" type="button" class="solid-btn">닫기</button>
+  </div>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>
