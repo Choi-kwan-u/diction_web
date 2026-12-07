@@ -3,7 +3,7 @@
 
   var $ = function (id) { return document.getElementById(id); };
   var big = $('big'), live = $('live'), ring = $('ring'), stage = $('stage'), log = $('log');
-  var mic = $('mic'), lang = $('lang'), typeBox = $('type'), msg = $('msg');
+  var mic = $('mic'), lang = $('lang'), soundBtn = $('sound'), typeBox = $('type'), msg = $('msg');
   var cv = $('fx'), ctx = cv.getContext('2d');
   var COLORS = ['#ff3d8b', '#35e0ff', '#ffd23f'];
   var calm = window.matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -11,6 +11,7 @@
   var RECENT_MAX = 30;                 // 화면 아래 "최근 문장"에 보여 줄 개수
   var COMBO_GAP_MS = 2000;             // 이 시간 안에 다음 단어가 오면 콤보 유지
   var STORE_KEY = 'diction_said_v1';   // 전체 기록 저장 키 (이 브라우저에만 저장)
+  var SOUND_KEY = 'diction_sound_v1';  // 소리 켜짐/꺼짐 저장 키
 
   var shown = 0, lastTok = '', chars = 0, combo = 0, lastT = 0, colorIdx = 0, stamps = [];
 
@@ -95,6 +96,50 @@
     refreshCount(); renderAll(); disarm();
   });
 
+  // ================= 효과음 (빠빱) =================
+  // 파일 없이 Web Audio로 합성한다. 콤보가 이어질수록 5음 음계를 따라 음이 올라간다.
+  var SCALE = [523.25, 587.33, 659.25, 783.99, 880.00, 1046.50, 1174.66, 1318.51];
+  var AC = window.AudioContext || window.webkitAudioContext;
+  var actx = null, soundOn = true;
+  try { soundOn = localStorage.getItem(SOUND_KEY) !== 'off'; } catch (_) { /* 기본값 유지 */ }
+
+  function showSound() {
+    soundBtn.setAttribute('aria-pressed', soundOn ? 'true' : 'false');
+    soundBtn.textContent = soundOn ? '소리 켜짐' : '소리 꺼짐';
+  }
+  function wakeAudio() {                         // 브라우저 정책상 클릭·키 입력 안에서만 켤 수 있다
+    if (!AC || !soundOn) return;
+    try {
+      if (!actx) actx = new AC();
+      if (actx.state === 'suspended') actx.resume();
+    } catch (_) { actx = null; }
+  }
+  function note(freq, at, dur, vol) {
+    var o = actx.createOscillator(), g = actx.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(freq, at);
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.exponentialRampToValueAtTime(vol, at + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+    o.connect(g); g.connect(actx.destination);
+    o.start(at); o.stop(at + dur + 0.02);
+  }
+  function blip(step) {
+    if (!soundOn || !actx || actx.state !== 'running') return;
+    var f = SCALE[step % SCALE.length], t = actx.currentTime;
+    note(f, t, 0.07, 0.16);                      // 빠
+    note(f * 1.5, t + 0.065, 0.11, 0.13);        // 빱 (5도 위)
+  }
+  if (!AC) { soundBtn.hidden = true; }
+  showSound();
+  soundBtn.addEventListener('click', function () {
+    soundOn = !soundOn;
+    try { localStorage.setItem(SOUND_KEY, soundOn ? 'on' : 'off'); } catch (_) { /* 저장 못 해도 동작 */ }
+    showSound();
+    wakeAudio();
+    if (soundOn) blip(0);                        // 켰을 때 한 번 들려줌
+  });
+
   // ================= 텍스트 → 이펙트 =================
   // 인식 결과가 들어오는 유일한 입구. 다른 인식기(예: 음소 서버)를 붙일 때도 이 함수만 부르면 된다.
   function feed(text, isFinal) {
@@ -144,6 +189,7 @@
     ring.style.setProperty('--c', c);
     ring.classList.remove('pulse'); void ring.offsetWidth; ring.classList.add('pulse');
     burst(c, Math.min(14 + n * 5, 60));
+    blip(combo - 1);
     $('chars').textContent = chars;
     var cb = $('combo');
     cb.textContent = combo;
@@ -204,6 +250,7 @@
   // ================= 직접 입력 =================
   typeBox.addEventListener('input', function () { feed(typeBox.value, false); });
   typeBox.addEventListener('keydown', function (e) {
+    wakeAudio();
     if (e.key === 'Enter' && !e.isComposing) { feed(typeBox.value, true); typeBox.value = ''; }
   });
 
@@ -257,6 +304,7 @@
   lang.addEventListener('change', function () { if (listening) rec.stop(); });  // onend에서 새 언어로 재시작
   mic.addEventListener('click', function () {
     msg.textContent = '';
+    wakeAudio();
     if (listening) { wantOn = false; rec.stop(); return; }
     wantOn = true;
     rec.lang = lang.value;
