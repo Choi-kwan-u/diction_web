@@ -146,7 +146,15 @@
     text = (text || '').trim();
     var toks = text ? text.split(/\s+/) : [];
     if (toks.length > shown) {
-      for (var i = shown; i < toks.length; i++) hit(toks[i]);
+      for (var i = shown; i < toks.length; i++) {
+        var n = Array.from(toks[i]).length;
+        chars += n;
+        stamps.push({ t: performance.now(), n: n });
+        queue.push(toks[i]);
+      }
+      lastTok = toks[toks.length - 1];
+      $('chars').textContent = chars;
+      drain();
     } else if (toks.length && toks.length === shown && toks[toks.length - 1] !== lastTok) {
       retext(toks[toks.length - 1]);            // 인식기가 마지막 단어를 고친 경우
     }
@@ -167,13 +175,22 @@
       big.appendChild(s);
     });
   }
+  // 인식기가 여러 단어를 한꺼번에 주면("너를 위해") 마지막 단어만 보이므로, 줄을 세워 하나씩 띄운다.
+  var queue = [], draining = false;
+  function drain() {
+    if (draining) return;
+    draining = true;
+    (function next() {
+      if (!queue.length) { draining = false; return; }
+      hit(queue.shift());
+      setTimeout(next, Math.max(70, Math.min(170, 700 / (queue.length + 1))));
+    })();
+  }
   function hit(tok) {
     var now = performance.now();
     combo = (now - lastT < COMBO_GAP_MS) ? combo + 1 : 1;
     lastT = now;
     var n = Array.from(tok).length;
-    chars += n;
-    stamps.push({ t: now, n: n });
     var c = COLORS[colorIdx++ % COLORS.length];
     if (!calm && !big.classList.contains('idle')) {   // 이전 단어는 위로 날아가며 사라짐
       var g = document.createElement('div');
@@ -185,12 +202,10 @@
     }
     big.style.setProperty('--c', c);
     paint(tok);
-    lastTok = tok;
     ring.style.setProperty('--c', c);
     ring.classList.remove('pulse'); void ring.offsetWidth; ring.classList.add('pulse');
     burst(c, Math.min(14 + n * 5, 60));
     blip(combo - 1);
-    $('chars').textContent = chars;
     var cb = $('combo');
     cb.textContent = combo;
     cb.classList.remove('bump'); void cb.offsetWidth; cb.classList.add('bump');
@@ -198,7 +213,8 @@
   function retext(tok) {
     chars += Array.from(tok).length - Array.from(lastTok).length;
     $('chars').textContent = chars;
-    big.textContent = tok;                      // 고쳐진 글자는 이펙트 없이 교체
+    if (queue.length) queue[queue.length - 1] = tok;   // 아직 안 띄운 단어면 줄에서 바꿔 둔다
+    else big.textContent = tok;                 // 고쳐진 글자는 이펙트 없이 교체
     lastTok = tok;
   }
   setInterval(function () {
