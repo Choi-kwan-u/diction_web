@@ -14,12 +14,18 @@
 
   <header>
     <h1>발음 <span>연습기</span></h1>
+    <div class="head-right">
+      <div class="tools">
+        <button id="sound" type="button" class="ghost-btn">효과음 끄기</button>
+        <button id="scriptBtn" type="button" class="ghost-btn">발표 연습</button>
+      </div>
     <dl class="stats">
       <div><dt>콤보</dt><dd id="combo">0</dd></div>
       <div><dt>글자</dt><dd id="chars">0</dd></div>
       <div><dt>글자/초</dt><dd id="speed">0.0</dd></div>
       <div id="timerStat" hidden><dt>시간</dt><dd id="timer">0:00.0</dd></div>
     </dl>
+    </div>
   </header>
 
   <main id="stage">
@@ -52,8 +58,6 @@
       <option value="ko-KR">한국어</option>
       <option value="en-US">English</option>
     </select>
-    <button id="sound" type="button" class="ghost-btn" aria-pressed="true">소리 켜짐</button>
-    <button id="scriptBtn" type="button" class="ghost-btn">발표 연습</button>
     <input id="type" type="text" autocomplete="off" aria-label="직접 입력" placeholder="마이크 없이 해 보기: 입력하고 Enter">
     <p id="msg" role="status"></p>
     <p id="note">음성 인식은 브라우저 내장 기능을 씁니다. 크롬에서는 음성이 구글 서버로 전송되어 처리됩니다. 기록은 이 브라우저에만 저장됩니다.</p>

@@ -104,8 +104,8 @@
   try { soundOn = localStorage.getItem(SOUND_KEY) !== 'off'; } catch (_) { /* 기본값 유지 */ }
 
   function showSound() {
-    soundBtn.setAttribute('aria-pressed', soundOn ? 'true' : 'false');
-    soundBtn.textContent = soundOn ? '소리 켜짐' : '소리 꺼짐';
+    soundBtn.classList.toggle('off', !soundOn);
+    soundBtn.textContent = soundOn ? '효과음 끄기' : '효과음 켜기';   // 버튼 글자 = 누르면 일어날 일
   }
   function wakeAudio() {                         // 브라우저 정책상 클릭·키 입력 안에서만 켤 수 있다
     if (!AC || !soundOn) return;
