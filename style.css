@@ -78,6 +78,8 @@ h2{font-size:14px;font-weight:600;color:var(--muted);margin:0}
 #mic.on{background:var(--cool);animation:breathe 1.2s ease-in-out infinite}
 @keyframes breathe{50%{box-shadow:0 0 0 8px color-mix(in srgb,var(--cool) 25%,transparent)}}
 #lang{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px}
+#sound{padding:10px 16px}
+#sound[aria-pressed="false"]{color:var(--muted)}
 #type{flex:1;min-width:180px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:11px 14px}
 #type::placeholder{color:var(--muted)}
 #msg{flex-basis:100%;margin:0;min-height:1.4em;font-size:14px;color:var(--gold)}
