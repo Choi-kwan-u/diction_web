@@ -115,7 +115,7 @@ h2{font-size:14px;font-weight:600;color:var(--muted);margin:0}
 .w.near{color:var(--gold);border-bottom-color:var(--gold);cursor:help}
 .w.miss{color:var(--hot);text-decoration:line-through}
 .w.cur{border-bottom-color:var(--cool);color:var(--ink)}
-#result{border:1px solid var(--line);border-radius:14px;padding:12px 16px;background:rgba(21,15,46,.75);max-height:50%;overflow-y:auto}
+#result{border:1px solid var(--line);border-radius:14px;padding:12px 16px;background:rgba(21,15,46,.75);max-height:60%;overflow-y:auto}
 #result dl{display:flex;flex-wrap:wrap;gap:8px 28px;margin:0 0 8px}
 #result dt{font-size:12px;color:var(--muted)}
 #result dd{margin:0;font-family:var(--display);font-size:26px;line-height:1.1;font-variant-numeric:tabular-nums}
@@ -134,3 +134,17 @@ h2{font-size:14px;font-weight:600;color:var(--muted);margin:0}
 #scriptMsg:empty{display:none}
 
 #scriptText{font:inherit;color:inherit}
+
+/* ---------- 로컬 음소 채점 결과 ---------- */
+#scriptLocal{margin:0;font-size:14px;color:var(--cool)}
+.w.p-good{color:var(--ink);cursor:pointer}
+.w.p-ok{color:var(--gold);border-bottom-color:var(--gold);cursor:pointer}
+.w.p-bad{color:var(--hot);border-bottom-color:var(--hot);cursor:pointer}
+.w.p-skip{color:var(--muted);text-decoration:line-through}
+.w.p-oov{color:var(--muted);border-bottom:2px dotted var(--line)}
+#wordDetail{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:6px 0;font-size:14px}
+#wordDetail:empty{display:none}
+#wordDetail b{font-weight:600;margin-right:4px}
+.ph{padding:2px 8px;border-radius:999px;border:1px solid var(--line);font-variant-numeric:tabular-nums}
+.ph.p-ok{color:var(--gold);border-color:var(--gold)}
+.ph.p-bad{color:var(--hot);border-color:var(--hot)}

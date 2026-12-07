@@ -306,6 +306,7 @@
         var el = document.createElement('span');
         el.className = 'w';
         el.textContent = part;
+        el.dataset.i = words.length;
         scWords.appendChild(el);
         words.push({ n: n, el: el, raw: trimPunct(part) });
       });
@@ -353,6 +354,7 @@
     });
   }
   function show(s) {
+    sc.view = s;
     var W = sc.words, now = performance.now(), fresh = 0, i;
     for (i = 0; i < W.length; i++) {
       var st = s.st[i] || '';
@@ -424,8 +426,10 @@
       if (sc.t0 && !sc.done) timerEl.textContent = fmtTime(performance.now() - sc.t0);
     }, 100);
     if (!mic.disabled && !mic.classList.contains('on')) mic.click();
+    startRecording();
   }
   function exitScript() {
+    dropRecording();
     clearInterval(sc.timer);
     sc = { on: false };
     stage.classList.remove('script-on');
@@ -466,12 +470,7 @@
     scInfo.textContent = '끝났습니다.';
     scResult.textContent = '';
     var dl = document.createElement('dl');
-    var goalHint = '';
-    if (sc.goal) {
-      var d = Math.round(ms / 1000 - sc.goal);
-      goalHint = d === 0 ? '목표와 같음' : '목표보다 ' + Math.abs(d) + '초 ' + (d > 0 ? '김' : '짧음');
-    }
-    addStat(dl, '걸린 시간', fmtTime(ms), goalHint);
+    addStat(dl, '걸린 시간', fmtTime(ms), goalText(ms));
     addStat(dl, '분당 단어', min > 0 ? Math.round(spoken / min) : 0, '영어 발표는 보통 130~160');
     addStat(dl, '맞은 단어', hit + ' / ' + W.length, Math.round(hit / W.length * 100) + '%');
     addStat(dl, '긴 멈춤', sc.pauses + '번', sc.pauses ? '가장 길게 ' + (sc.longest / 1000).toFixed(1) + '초' : '2초 넘게 끊긴 횟수');
@@ -483,12 +482,201 @@
       p.textContent = '끝까지 읽지 못하고 남은 단어 ' + left + '개';
       scResult.appendChild(p);
     }
+    addAgain();
+    scResult.hidden = false;
+    if (local.rec && local.rec.state !== 'inactive') scoreLocally();
+  }
+  function goalText(ms) {
+    if (!sc.goal) return '';
+    var d = Math.round(ms / 1000 - sc.goal);
+    return d === 0 ? '목표와 같음' : '목표보다 ' + Math.abs(d) + '초 ' + (d > 0 ? '김' : '짧음');
+  }
+  function addAgain() {
     var again = document.createElement('button');
     again.type = 'button'; again.className = 'solid-btn'; again.textContent = '다시 하기';
     again.addEventListener('click', function () { wakeAudio(); startScript(sc.text, sc.goal); });
     scResult.appendChild(again);
-    scResult.hidden = false;
   }
+
+  // ================= 로컬 음소 채점 =================
+  // local/server.py로 페이지를 열었을 때만 켜진다. 발표 연습 동안 녹음해 두었다가, 끝나면 이 PC의 서버에 보내
+  // 음소(소리) 단위 점수와 단어별 시각을 받는다. 서버가 없으면(GitHub Pages 등) 위의 브라우저 인식 결과만 쓴다.
+  var local = { ok: false, rec: null, stream: null, chunks: [], pcm: null };
+  fetch('api/health').then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+    local.ok = !!(j && j.ok);
+    if (local.ok) $('scriptLocal').hidden = false;
+  }, function () { /* 서버 없음 */ });
+
+  function stopTracks() {
+    if (local.stream) local.stream.getTracks().forEach(function (t) { t.stop(); });
+    local.stream = null;
+  }
+  function dropRecording() {
+    if (local.rec && local.rec.state !== 'inactive') { local.rec.onstop = null; local.rec.stop(); }
+    local.rec = null; local.chunks = [];
+    stopTracks();
+  }
+  function startRecording() {
+    dropRecording();
+    if (!local.ok || !navigator.mediaDevices || !window.MediaRecorder) return;
+    var mine = sc;
+    navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } }).then(function (stream) {
+      local.stream = stream;
+      if (sc !== mine || sc.done) { stopTracks(); return; }
+      local.chunks = [];
+      local.rec = new MediaRecorder(stream);
+      local.rec.ondataavailable = function (e) { if (e.data.size) local.chunks.push(e.data); };
+      local.rec.start();
+    }, function () { scInfo.textContent = '녹음을 시작하지 못해 음소 채점 없이 진행합니다.'; });
+  }
+  function skipList(run) {                          // 읽지 않은 부분은 음소 채점에서 뺀다
+    var s = run.base, W = run.words, skip = [], got = 0, i, j, k;
+    for (i = 0; i < W.length; i++) if (s.st[i] === 'hit' || s.st[i] === 'near') got++;
+    if (got < 3) return skip;                       // 브라우저 인식이 거의 안 됐으면 믿지 않고 전부 채점
+    i = 0;
+    while (i < W.length) {
+      if (i >= s.p) { skip.push(i++); continue; }   // 끝까지 못 간 뒷부분
+      if (s.st[i] !== 'miss') { i++; continue; }
+      j = i;
+      while (j < s.p && s.st[j] === 'miss') j++;
+      if (j - i >= 3) for (k = i; k < j; k++) skip.push(k);   // 세 단어 넘게 연달아 놓친 곳 = 건너뛴 곳
+      i = j;
+    }
+    return skip;
+  }
+  function scoreLocally() {
+    var mine = sc, rec = local.rec, note = document.createElement('p');
+    note.textContent = '음소 채점 중…';
+    scResult.insertBefore(note, scResult.firstChild);
+    rec.onstop = function () {
+      var blob = new Blob(local.chunks, { type: rec.mimeType });
+      local.rec = null; local.chunks = [];
+      stopTracks();
+      blob.arrayBuffer().then(function (buf) {
+        var ac = new AC({ sampleRate: 16000 });     // 16kHz로 풀어서 받는다
+        return ac.decodeAudioData(buf).then(function (ab) { ac.close(); return ab; });
+      }).then(function (ab) {
+        var n = ab.length, f = new Float32Array(n), pcm = new Int16Array(n), c, ch, i;
+        for (c = 0; c < ab.numberOfChannels; c++) {
+          ch = ab.getChannelData(c);
+          for (i = 0; i < n; i++) f[i] += ch[i] / ab.numberOfChannels;
+        }
+        for (i = 0; i < n; i++) pcm[i] = Math.max(-1, Math.min(1, f[i])) * 32767;
+        local.pcm = f;
+        var meta = new TextEncoder().encode(JSON.stringify({
+          words: mine.words.map(function (w) { return w.raw; }), skip: skipList(mine)
+        }));
+        return fetch('api/score', { method: 'POST', body: new Blob([new Uint32Array([meta.length]), meta, pcm]) });
+      }).then(function (r) { return r.json(); }).then(function (out) {
+        if (sc !== mine) return;
+        if (out.error) throw new Error(out.error);
+        showLocal(out.words);
+      }).catch(function (e) {
+        if (sc === mine) note.textContent = '음소 채점을 하지 못했습니다 (' + e.message + '). 아래는 브라우저 인식 결과입니다.';
+      });
+    };
+    rec.stop();
+  }
+  function grade(x, good, ok) { return x >= good ? 'good' : x >= ok ? 'ok' : 'bad'; }
+  function showLocal(R) {
+    var W = sc.words, scored = [], spoken = 0, i;
+    for (i = 0; i < W.length; i++) {
+      var r = R[i], el = W[i].el;
+      if (!r.skipped) spoken++;
+      if (r.phones) {
+        scored.push(r);
+        el.className = 'w p-' + grade(r.score, 0.6, 0.35);
+        el.title = Math.round(r.score * 100) + '점 · 누르면 자세히';
+      } else {
+        el.className = 'w ' + (r.oov ? 'p-oov' : 'p-skip');
+        el.title = r.oov ? '사전에 없는 단어라 채점하지 않음' : '읽지 않음';
+      }
+    }
+    if (!scored.length) throw new Error('채점된 단어가 없습니다');
+    sc.local = R;
+    var ms = (scored[scored.length - 1].end - scored[0].start) * 1000, min = ms / 60000;
+    var pauses = 0, longest = 0, sum = 0, sounds = {}, redo = [];
+    scored.forEach(function (r, k) {
+      sum += r.score;
+      var prev = scored[k - 1], gap = prev && prev.i === r.i - 1 ? r.start - prev.end : 0;
+      if (gap >= 1) { pauses++; longest = Math.max(longest, gap); }
+      var worst = r.phones[0];
+      r.phones.forEach(function (p) {
+        var a = sounds[p.p] || (sounds[p.p] = { n: 0, low: 0, heard: {} });
+        a.n++;
+        if (p.score < 0.5) { a.low++; if (p.heard) a.heard[p.heard] = (a.heard[p.heard] || 0) + 1; }
+        if (p.score < worst.score) worst = p;
+      });
+      if (r.score < 0.6) redo.push({ s: r.score, t: W[r.i].raw + ' (' + worst.p + (worst.heard ? '→' + worst.heard : '') + ')' });
+    });
+    redo.sort(function (a, b) { return a.s - b.s; });
+    var weak = Object.keys(sounds).filter(function (k) { return sounds[k].low >= 2; })
+      .sort(function (a, b) { return sounds[b].low / sounds[b].n - sounds[a].low / sounds[a].n || sounds[b].low - sounds[a].low; })
+      .slice(0, 8).map(function (k) {
+        var a = sounds[k], top = Object.keys(a.heard).sort(function (x, y) { return a.heard[y] - a.heard[x]; })[0];
+        return k + ' ' + a.low + '/' + a.n + '번' + (top ? ' (' + top + '처럼 들림)' : '');
+      });
+    timerEl.textContent = fmtTime(ms);
+    scInfo.textContent = '끝났습니다. 단어를 누르면 소리별 점수를 볼 수 있습니다.';
+    scResult.textContent = '';
+    var dl = document.createElement('dl');
+    addStat(dl, '걸린 시간', fmtTime(ms), goalText(ms));
+    addStat(dl, '분당 단어', min > 0 ? Math.round(spoken / min) : 0, '영어 발표는 보통 130~160');
+    addStat(dl, '발음 점수', Math.round(sum / scored.length * 100) + '점', '단어 ' + scored.length + '개 채점');
+    addStat(dl, '긴 멈춤', pauses + '번', pauses ? '가장 길게 ' + longest.toFixed(1) + '초' : '1초 넘게 끊긴 횟수');
+    scResult.appendChild(dl);
+    var detail = document.createElement('div');
+    detail.id = 'wordDetail';
+    scResult.appendChild(detail);
+    addList('다시 연습할 단어', redo.map(function (x) { return x.t; }));
+    addList('약한 소리', weak);
+    var skipped = W.length - spoken, oov = spoken - scored.length;
+    if (skipped || oov) {
+      var p = document.createElement('p');
+      p.textContent = (skipped ? '읽지 않은 단어 ' + skipped + '개. ' : '') + (oov ? '사전에 없어 채점하지 않은 단어 ' + oov + '개(숫자·이름 등).' : '');
+      scResult.appendChild(p);
+    }
+    addAgain();
+  }
+  function playMine(r) {                            // 내 녹음에서 그 단어 부분만 재생
+    if (!AC || !local.pcm) return;
+    try { if (!actx) actx = new AC(); if (actx.state === 'suspended') actx.resume(); } catch (_) { return; }
+    var a = Math.max(0, Math.round((r.start - 0.15) * 16000)), b = Math.min(local.pcm.length, Math.round((r.end + 0.2) * 16000));
+    if (b <= a) return;
+    var buf = actx.createBuffer(1, b - a, 16000), src = actx.createBufferSource();
+    buf.copyToChannel(local.pcm.subarray(a, b), 0);
+    src.buffer = buf; src.connect(actx.destination); src.start();
+  }
+  function sayStandard(word) {                      // 브라우저 내장 음성으로 표준 발음
+    if (!window.speechSynthesis) return;
+    speechSynthesis.cancel();
+    var u = new SpeechSynthesisUtterance(word);
+    u.lang = 'en-US'; u.rate = 0.9;
+    speechSynthesis.speak(u);
+  }
+  scWords.addEventListener('click', function (e) {
+    var el = e.target.closest ? e.target.closest('.w') : null, detail = $('wordDetail');
+    if (!el || !sc.done || !sc.local || !detail) return;
+    var r = sc.local[+el.dataset.i], word = sc.words[r.i].raw;
+    if (!r.phones) return;
+    detail.textContent = '';
+    var b = document.createElement('b');
+    b.textContent = word + ' ' + Math.round(r.score * 100) + '점';
+    detail.appendChild(b);
+    r.phones.forEach(function (p) {
+      var s = document.createElement('span');
+      s.className = 'ph p-' + grade(p.score, 0.5, 0.15);
+      s.textContent = p.p + ' ' + Math.round(p.score * 100) + (p.heard ? ' (' + p.heard + '로 들림)' : '');
+      detail.appendChild(s);
+    });
+    [['내 발음', function () { playMine(r); }], ['표준 발음', function () { sayStandard(word); }]].forEach(function (x) {
+      var btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'ghost-btn'; btn.textContent = x[0];
+      btn.addEventListener('click', x[1]);
+      detail.appendChild(btn);
+    });
+    playMine(r);
+  });
 
   $('scriptBtn').addEventListener('click', function () {
     if (!scText.value) { try { scText.value = localStorage.getItem(SCRIPT_KEY) || ''; } catch (_) { /* 빈칸으로 시작 */ } }
@@ -507,7 +695,10 @@
     startScript(text, goalMin > 0 ? goalMin * 60 : 0);
   });
   $('scriptEnd').addEventListener('click', function () {
-    if (!sc.t0) { exitScript(); return; }           // 한마디도 안 했으면 그냥 나간다
+    var recording = local.rec && local.rec.state !== 'inactive';
+    if (!sc.t0 && !recording) { exitScript(); return; }   // 한마디도 안 했고 녹음도 없으면 그냥 나간다
+    if (!sc.t0) sc.t0 = sc.lastEvt = performance.now();   // 브라우저 인식은 안 됐지만 녹음은 있는 경우
+    if (sc.view) sc.base = sc.view;                 // 아직 확정 안 된 중간 결과까지 반영
     finish(sc.lastEvt);                             // 마지막으로 말이 들린 때까지를 잰다
   });
   $('scriptExit').addEventListener('click', exitScript);
